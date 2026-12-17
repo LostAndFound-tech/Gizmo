@@ -69,8 +69,8 @@ REQUIRE_VERIFIED = os.getenv(
 QUOTA_WINDOW_HOURS = float(os.getenv("QUOTA_WINDOW_HOURS", "3"))
 QUOTA_WINDOW_SECS  = max(1, int(QUOTA_WINDOW_HOURS * 3600))
 PLAN_LIMITS = {
-    "free": int(os.getenv("FREE_WINDOW_MESSAGES", os.getenv("FREE_DAILY_MESSAGES", "30"))),
-    "pro":  int(os.getenv("PRO_WINDOW_MESSAGES", os.getenv("PRO_DAILY_MESSAGES", "1000"))),
+    "free": int(os.getenv("FREE_WINDOW_MESSAGES", os.getenv("FREE_DAILY_MESSAGES", "1000"))),
+    "pro":  int(os.getenv("PRO_WINDOW_MESSAGES", os.getenv("PRO_DAILY_MESSAGES", "3000"))),
 }
 
 ADMIN_EMAILS = {
