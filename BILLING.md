@@ -37,10 +37,16 @@ Billing stays off, and the upgrade buttons stay hidden, until the three Stripe s
 | They cancel | stays `pro` until the paid period ends, then `free` |
 | Refund / dispute / deleted in Stripe | `free` as soon as Stripe says the subscription ended |
 | They delete their Gizmo account | the Stripe subscription is cancelled first; if that fails the account is **not** deleted |
-| A plan you set by hand (e.g. `friend`) | never touched by billing, and never offered a purchase |
+| Pro you gave by hand (`python setplan.py their@email pro`) | stays Pro with no payment, is never offered a purchase, and only changes if that person later subscribes and cancels through Stripe |
 
 Whenever Stripe sends a subscription event, the server asks Stripe for that subscription's *current* state, so a delayed or
 out-of-order event can't put someone on the wrong plan. Replays of old webhooks are rejected (signature + 5-minute window).
+
+## Giving someone Pro (or taking it away) by hand
+
+`python setplan.py` lists accounts and their plans. `python setplan.py friend@x.com pro` gives them the Pro limit with no
+payment; `... free` puts them back. Run it in the project folder (on Render, in the service's Shell tab). It works
+whether or not the server is running. Only `pro` and `free` are accepted: they're the only plans with a message limit.
 
 ## The Android app and Google Play
 

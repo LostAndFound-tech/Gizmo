@@ -222,9 +222,9 @@ Rewrite it the way a friend who knows them would say it:
 Reply with the rewritten text only."""
 
 
-async def _rewrite(owner_name: str, question: str, draft: str) -> tuple[str, int]:
+async def _rewrite(owner_name: str, question: str, draft: str, voice: str = "") -> tuple[str, int]:
     """Second pass: re-voice the draft. Falls back to the draft if anything looks off."""
-    res = await call(f"GUEST ASKED: {question}\n\nDRAFT:\n{draft}", system=REWRITE_SYS.format(owner=owner_name),
+    res = await call(f"GUEST ASKED: {question}\n\nDRAFT:\n{draft}", system=REWRITE_SYS.format(owner=owner_name) + voice,
                      model=os.getenv("GUEST_REWRITE_MODEL") or os.getenv("GUEST_MODEL") or None,
                      temperature=0.5, max_tokens=600, full=True)
     out = _MARKER.sub("", res.text or "").strip()
@@ -310,15 +310,16 @@ def split_messages(text: str, max_parts: int = 5, soft: int = 380, hard: int = 5
     return parts or [""]
 
 
-_MARKER = re.compile(r"[ \t]*\[(?:REMEMBER|NOTICE)\s*\|[^\]]*\][^\n]*", re.I)
+_MARKER = re.compile(r"[ \t]*\[(?:REMEMBER|NOTICE|PERSONALITY)\s*\|[^\]]*\][^\n]*", re.I)
 _UNKNOWN = re.compile(r"[ \t]*\[UNKNOWN\s*\|([^\]]*)\][ \t]*", re.I)
 _SAYS_UNKNOWN = re.compile(r"\b(?:don'?t|do not) (?:have|know) (?:that|this|anything|much)\b", re.I)
 
 
 async def answer(owner_dir: str, owner_name: str, guest_name: str, history: list[dict], question: str,
-                 earlier: Optional[list[str]] = None) -> tuple[str, int, list[str]]:
+                 earlier: Optional[list[str]] = None, voice: str = "") -> tuple[str, int, list[str]]:
     """Answer one guest question from the owner's records.
     history = this chat so far (RAM only); earlier = what this guest asked in past visits.
+    voice = the owner's chosen personality as a prompt section (tone only; the rules above it still win).
     Returns (reply, tokens, things Gizmo couldn't answer)."""
     hist_text = " ".join(m["content"] for m in history[-4:] if m.get("role") == "user")
     recs = records(os.path.join(owner_dir, "memory.db"), owner_name, f"{hist_text} {question}")
@@ -332,7 +333,7 @@ async def answer(owner_dir: str, owner_name: str, guest_name: str, history: list
             if m.get("role") in ("user", "assistant") and m.get("content")]
     msgs.append({"role": "user", "content": question})
     system = SYSTEM.format(owner=owner_name, guest=guest_name or "a guest", earlier=prior,
-                           today=time.strftime("%B %d, %Y"), records=recs)
+                           today=time.strftime("%B %d, %Y"), records=recs) + voice
     if wide:
         system += "\n\n" + broad.BROAD_INSTRUCTION.format(**wide)
         log_event("Guest", "BROAD", topic=wide["topic"], notes=wide["n"])
@@ -348,7 +349,7 @@ async def answer(owner_dir: str, owner_name: str, guest_name: str, history: list
     tokens = res.tokens
     if text and not wide and len(text) > 140 and os.getenv("GUEST_REWRITE", "1") != "0":
         try:
-            text, t2 = await _rewrite(owner_name, question, text)
+            text, t2 = await _rewrite(owner_name, question, text, voice)
             tokens += t2
         except Exception as e:
             log_error("Guest", "rewrite pass failed, using the first draft", exc=e)

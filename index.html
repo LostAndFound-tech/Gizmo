@@ -65,9 +65,10 @@
   #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--surface);border:1px solid var(--border-hi);border-radius:10px;padding:9px 16px;font-size:12px;z-index:900;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw}
   #toast.visible{opacity:1}#toast.error{border-color:var(--error);color:var(--error)}#toast.ok{border-color:var(--gizmo);color:var(--gizmo)}
 
-  #account-menu{display:none;position:absolute;top:36px;right:0;width:290px;background:var(--surface);border:1px solid var(--border-hi);border-radius:var(--radius);padding:12px;z-index:200;flex-direction:column;gap:10px}
+  #account-menu{display:none;position:absolute;top:36px;right:0;width:290px;max-height:85vh;overflow-y:auto;background:var(--surface);border:1px solid var(--border-hi);border-radius:var(--radius);padding:12px;z-index:200;flex-direction:column;gap:10px}
   #account-menu.visible{display:flex}
   .account-meta{font-size:11px;color:var(--text-dim)}
+  #account-menu textarea{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:6px 9px;outline:none;width:100%;resize:vertical;font-size:12px;line-height:1.5}
   #account-menu input[type=text]{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:5px 9px;outline:none;width:100%}
 
   #chat-head{padding:10px 20px;border-bottom:1px solid var(--border)}
@@ -225,6 +226,8 @@ function toast(msg, kind) {
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { t.className = ''; }, 4200);
 }
+
+let pendingPersonality = false;
 function ago(ts) {
   const s = Math.max(1, Date.now() / 1000 - ts);
   if (s < 3600) return Math.round(s / 60) + 'm ago';
@@ -312,6 +315,7 @@ function enterApp(data, justRegistered) {
   $('auth-password').value = '';
   $('account-btn').hidden = false;
   renderAccount();
+  loadPersonality();
   if (!me.verified) toast(justRegistered ? `We sent a verification link to ${me.email}. Verify to start chatting.` : 'Your email isn\'t verified yet. Open the account menu to resend the link.');
   const last = sessionStorage.getItem(ACTIVE_KEY);
   if (last) openConversation(last, true); else showView('convos');
@@ -321,7 +325,7 @@ function handleSignedOut(notice) {
   if (window._keepalive) clearInterval(window._keepalive);
   if (ws) { ws.onclose = null; try { ws.close(); } catch (e) {} ws = null; }
   loggedIn = false; me = null; usage = null; connected = false; thinking = false; wasDisconnected = false;
-  CONV = null; sessionStorage.removeItem(ACTIVE_KEY);
+  CONV = null; sessionStorage.removeItem(ACTIVE_KEY); pendingPersonality = false;
   currentChunks = []; currentMsgEl = null;
   $('messages').textContent = ''; $('tab-chat').hidden = true; $('account-btn').hidden = true;
   $('account-menu').classList.remove('visible');
@@ -341,7 +345,7 @@ function showView(name) {
 // ── Account menu ──────────────────────────────────────────────────────────────
 function renderAccount() {
   if (!me) return;
-  $('account-btn').textContent = usage ? `${me.handle ? '@' + me.handle : 'account'} · ${usage.used}/${usage.limit}` : (me.handle ? '@' + me.handle : 'account');
+  $('account-btn').textContent = (usage ? `${me.handle ? '@' + me.handle : 'account'} · ${usage.used}/${usage.limit}` : (me.handle ? '@' + me.handle : 'account')) + (pendingPersonality ? ' •' : '');
   const m = $('account-menu');
   m.textContent = '';
   const handleInput = h('input', { type: 'text', id: 'acc-handle', placeholder: 'your name', maxlength: '24', value: me.handle || '' });
@@ -354,6 +358,7 @@ function renderAccount() {
         h('button', { class: 'btn small', text: 'Save', onclick: saveHandle }))),
     !me.verified && h('button', { class: 'btn ghost small', text: 'Resend verification email', onclick: resendVerification }),
     h('div', { id: 'billing-box', style: 'display:flex;flex-direction:column;gap:6px' }),
+    h('button', { class: 'btn ghost small', text: pendingPersonality ? 'Personality •' : 'Personality', onclick: togglePersonality }),
     h('button', { class: 'btn ghost small', text: 'Reminders & alerts', onclick: toggleReminders }),
     h('button', { class: 'btn ghost small', text: 'Guest access', onclick: toggleGuests }),
     h('button', { class: 'btn ghost small', text: 'Sign out', onclick: signOut }),
@@ -397,6 +402,78 @@ function toggleAccountMenu() { $('account-menu').classList.toggle('visible'); }
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#header-right')) $('account-menu').classList.remove('visible');
 });
+
+// ── Personality ───────────────────────────────────────────────────────────────
+async function loadPersonality() {
+  const r = await api('/api/personality');
+  if (!r.ok) return;
+  pendingPersonality = !!r.data.pending;
+  renderAccount();
+}
+function togglePersonality() {
+  const old = $('pers-box');
+  if (old) { old.remove(); return; }
+  $('account-menu').append(h('div', { id: 'pers-box', style: 'display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--border);padding-top:10px' }));
+  renderPersonality();
+}
+async function renderPersonality() {
+  const box = $('pers-box'); if (!box) return;
+  const r = await api('/api/personality');
+  if (!$('pers-box')) return;
+  box.textContent = '';
+  if (!r.ok) { box.append(h('div', { class: 'account-meta', text: r.data.error || 'Could not load this.' })); return; }
+  const d = r.data;
+  pendingPersonality = !!d.pending;
+  box.append(h('div', { class: 'account-meta', text: 'How Gizmo sounds. Write it yourself, or ask him in chat ("be gentler", "talk like a pirate") and accept his suggestion here.' }));
+  const ta = h('textarea', { id: 'pers-text', rows: '5', maxlength: String(d.max_personality), placeholder: 'e.g. Dry and warm. Short answers. Never cheerful for no reason.' });
+  ta.value = d.personality || '';
+  box.append(ta, h('div', { class: 'row', style: 'flex-wrap:nowrap;justify-content:space-between;align-items:center' },
+    h('span', { class: 'account-meta', text: 'Changes his voice, never his rules.' }),
+    h('button', { class: 'btn small', text: 'Save', onclick: async () => {
+      const s = await api('/api/personality', { text: $('pers-text').value });
+      if (!s.ok) return toast(s.data.error || 'Could not save.', 'error');
+      toast('Saved.', 'ok'); renderPersonality();
+    } })));
+  if (d.pending) {
+    box.append(h('div', { style: 'border:1px dashed var(--border-hi);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px' },
+      h('div', { class: 'account-meta', text: 'Gizmo suggests:' }),
+      h('div', { style: 'font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere', text: d.pending }),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn small', text: 'Accept', onclick: () => resolveProposal(true) }),
+        h('button', { class: 'btn ghost small', text: 'Dismiss', onclick: () => resolveProposal(false) }))));
+  }
+}
+async function resolveProposal(accept) {
+  const r = await api('/api/personality/proposal', { accept });
+  if (!r.ok) return toast(r.data.error || 'Could not do that.', 'error');
+  pendingPersonality = false;
+  const c = $('proposal-card'); if (c) c.remove();
+  toast(accept ? 'Personality updated.' : 'Dismissed.', 'ok');
+  refreshAccount();
+}
+// redraw the account menu (which clears it) and put the Personality panel back if it was open
+function refreshAccount() {
+  const open = !!$('pers-box');
+  renderAccount();
+  if (open) togglePersonality();
+}
+function showProposalCard(text) {
+  if (!text || $('proposal-card') || !CONV) return;
+  $('messages').append(h('div', { id: 'proposal-card', class: 'message notice' }, h('div', { class: 'message-body' },
+    h('div', { style: 'font-size:11px;opacity:.8', text: 'Suggested personality' }),
+    h('div', { style: 'margin:6px 0;white-space:pre-wrap', text }),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn small', text: 'Accept', onclick: () => resolveProposal(true) }),
+      h('button', { class: 'btn ghost small', text: 'Dismiss', onclick: () => resolveProposal(false) })))));
+  scrollBottom();
+}
+async function handlePersonality(msg) {
+  pendingPersonality = !!msg.pending;
+  if (!pendingPersonality) { const c = $('proposal-card'); if (c) c.remove(); }
+  const r = pendingPersonality ? await api('/api/personality') : null;
+  if (r && r.ok && r.data.pending) showProposalCard(r.data.pending);
+  refreshAccount();
+}
 
 // ── Reminders & alerts ────────────────────────────────────────────────────────
 function toggleReminders() {
@@ -616,6 +693,7 @@ function handleNotify(msg) {
 function handleIncoming(msg) {
   if (msg.type === 'pong') return;
   if (msg.type === 'notify') { handleNotify(msg); return; }
+  if (msg.type === 'personality') { handlePersonality(msg); return; }
   if (msg.type === 'thinking') { setStatus('thinking'); showThinking(); return; }
   if (msg.type === 'chunk') {
     hideThinking(); setStatus('connected');

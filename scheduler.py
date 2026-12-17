@@ -77,6 +77,15 @@ Plans and events:
 {items}"""
 
 
+def _voice(uid: str, name: str) -> str:
+    """Their chosen personality, so an unprompted nudge sounds like the Gizmo they set up. Never blocks a nudge."""
+    try:
+        from core import personality
+        return personality.voice_block(uid, name)
+    except Exception:
+        return ""
+
+
 class Scheduler:
     def __init__(self, deliver: Deliver, last_active: Callable[[str], float]):
         self.deliver = deliver
@@ -185,7 +194,7 @@ class Scheduler:
         name = (_user_name(uid) or "the user")
         r = await call(system=PROACTIVE_SYS.format(name=name, today=local.strftime("%A %B %d, %Y"),
                                                    sent="\n".join(f"- {t}" for t in sent[-8:]) or "(nothing yet)",
-                                                   items="\n".join(items)),
+                                                   items="\n".join(items)) + _voice(uid, name),
                        messages=[{"role": "user", "content": "Decide now."}], max_tokens=150, temperature=0.3, full=True)
         text = re.sub(r"\[[^\]]*\]", "", (r.text or "")).strip().strip('"')
         if not text or text.upper().startswith("NONE") or len(text) > 320:

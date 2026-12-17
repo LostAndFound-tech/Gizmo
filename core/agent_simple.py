@@ -39,6 +39,11 @@ try:                                   # reminders and timers are optional too (
 except ImportError:
     reminders = None
 
+try:                                   # a personality the user can set is optional too (core/personality.py)
+    from core import personality
+except ImportError:
+    personality = None
+
 try:                                   # self-improvement notes are optional too (core/selfmod.py)
     from core import selfmod
 except ImportError:
@@ -310,6 +315,11 @@ class AgentSimple:
                 log_error("Agent", "timezone not saved", exc=e)
         system = SYSTEM.format(user_name=context.get("user_name") or "the user", now=_now(tz))
         system += _upcoming_block(uid, tz)
+        if personality and uid:
+            try:
+                system += personality.SELF_RULES.format(user_name=context.get("user_name") or "the user") + personality.self_block(uid)
+            except Exception as e:
+                log_error("Agent", "personality rules not added", exc=e)
         if notes:
             system += NOTES_HEADER + "\n".join(notes)
 
@@ -343,6 +353,8 @@ class AgentSimple:
                 following=("After that: " + " | ".join(_q(g) for g in nxt)) if nxt else "That is the last one.") + \
                 "\n".join(f"- {_q(g)}" for g in review)
 
+        if personality and uid:                 # last, so it colours everything above it without overriding any of it
+            system += personality.voice_block(uid, context.get("user_name") or "")
         r = await call(messages=_messages(history, user_message), system=system,
                        max_tokens=800, temperature=0.85, full=True)
         if not r.text:
@@ -353,6 +365,8 @@ class AgentSimple:
         if m:
             outcome = m.group(1).lower()
         reply = _apply_notice(_REVIEW.sub(" ", r.text), context)
+        if personality:
+            reply = personality.apply_markers(reply, uid, context.get("effects"))
         reply = _apply_reminders(reply, uid, tz)
         if outcome and review and guest_gate:
             try:

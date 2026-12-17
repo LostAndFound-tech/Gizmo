@@ -41,6 +41,10 @@ import auth
 import billing
 import guests
 import scheduler
+try:
+    from core import personality     # the personality a user can set (optional)
+except ImportError:
+    personality = None
 
 DEDUP_WINDOW        = 5.0
 THINKING_DELAY      = 0.3
@@ -177,6 +181,15 @@ def _clean_name(s: str) -> str:
 # ── Server ────────────────────────────────────────────────────────────────────
 
 # ── Messages Gizmo starts himself (reminders, alerts) ──────────────────────────
+
+async def _push(uid: str, event: dict) -> None:
+    """Send one event to every open page of this user (all their devices)."""
+    done = set()
+    for (u, _), ws in list(_live_sockets.items()):
+        if u == uid and id(ws) not in done and not getattr(ws, "closed", True):
+            done.add(id(ws))
+            await server._send(ws, event)
+
 
 async def _deliver(uid: str, text: str, kind: str = "reminder") -> None:
     """Put a message from Gizmo into the user's most recent conversation and push it to every open page.
@@ -377,6 +390,8 @@ class GizmoServer:
         guests.register_routes(app, here)
         scheduler.register_routes(app)
         billing.register_routes(app)
+        if personality:
+            personality.register_routes(app, push=_push)
 
         log_event("GizmoServer", "STARTING", host=host, port=port)
         runner = web.AppRunner(app)
@@ -471,7 +486,7 @@ class GizmoServer:
                           usage: dict, tz: str = "") -> None:
         uid = user["id"]
         name = _clean_name(user.get("handle") or "You")
-        context = {"user_name": name}
+        context = {"user_name": name, "effects": []}       # effects: things the agent did that the pages should hear about
         if tz:
             context["timezone"] = tz
         log_event("GizmoServer", "MESSAGE_RECEIVED", session=session_id[:8], user=uid,
@@ -515,6 +530,8 @@ class GizmoServer:
         live_ws = _live_sockets.get((uid, session_id), websocket)
         await self._stream(live_ws, response)
         await self._send(live_ws, {"type": "done", "session_id": session_id, "usage": usage, "ts": reply_ts})
+        for ev in context.get("effects") or []:             # a personality suggestion waiting for a tap
+            await _push(uid, ev)
         log_event("GizmoServer", "RESPONSE_SENT", session=session_id[:8], user=uid, words=len(response.split()))
 
     async def _handle_feedback(self, websocket, user: dict, session_id: str, msg: dict) -> None:

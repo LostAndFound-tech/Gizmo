@@ -290,6 +290,15 @@ async def guest_redeem(request):
     return web.json_response({"ok": True, "grant": r["id"], "owner": _owner_name(r["owner_id"])})
 
 
+def _voice(owner_id: str, owner_name: str) -> str:
+    """The owner's chosen personality for guest answers: tone only, the guest rules still win. Never breaks an answer."""
+    try:
+        from core import personality
+        return personality.voice_block(owner_id, owner_name, guest=True)
+    except Exception:
+        return ""
+
+
 async def guest_owners(request):
     user = auth.get_user(request)
     if not user:
@@ -370,7 +379,7 @@ async def guest_ws(request):
             try:
                 await send({"type": "thinking"})
                 text, tokens, unknown = await guestview.answer(
-                    auth.user_dir(owner_id), owner_name, guest_name, history, content, earlier)
+                    auth.user_dir(owner_id), owner_name, guest_name, history, content, earlier, voice=_voice(owner_id, owner_name))
                 auth.record_llm_usage(user["id"], 1, tokens)
                 try:
                     _log_question(g, user["email"], content, unknown)
@@ -379,9 +388,15 @@ async def guest_ws(request):
                     log_error("Guest", "could not log question", exc=e)
                 history += [{"role": "user", "content": content}, {"role": "assistant", "content": text}]
                 del history[:-guestview.MAX_HISTORY]
-                for i in range(0, len(text), CHUNK):
-                    await send({"type": "chunk", "content": text[i:i + CHUNK]})
-                    await asyncio.sleep(0)
+                parts = guestview.split_messages(text)
+                for n, part in enumerate(parts):
+                    if n:                                   # the next message: a short pause, like someone typing
+                        await send({"type": "part"})
+                        await send({"type": "thinking"})
+                        await asyncio.sleep(min(1.6, 0.5 + len(part) / 350))
+                    for i in range(0, len(part), CHUNK):
+                        await send({"type": "chunk", "content": part[i:i + CHUNK]})
+                        await asyncio.sleep(0)
                 await send({"type": "done", "usage": auth.get_usage(user["id"])})
             except Exception as e:
                 traceback.print_exc()                        # shows in the server terminal

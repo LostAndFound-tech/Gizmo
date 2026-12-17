@@ -22,7 +22,8 @@ Billing is off (and the upgrade buttons hidden) until the first three are set.
 How a subscription becomes a plan: whenever Stripe sends any subscription event, we fetch that subscription from Stripe
 and use ITS current state (not the event's), so late or out-of-order events can't leave someone on the wrong plan.
 active, trialing and past_due (Stripe is still retrying the card) mean "pro"; anything else means "free".
-Plans other than free/pro (for example one you gave a friend by hand) are never touched.
+Pro given by hand (setplan.py) is never offered a purchase, and is only changed if that person later subscribes or cancels through Stripe.
+Plans other than free/pro have no message limit of their own, so use only those two.
 """
 from __future__ import annotations
 
@@ -293,8 +294,8 @@ def register_routes(app: web.Application) -> None:
         row = _row(user["id"]) or {}
         if user["plan"] == "pro" and row.get("status") in PRO_STATUSES:
             return web.json_response({"error": "You're already on Pro."}, status=409)
-        if user["plan"] not in ("free", "pro"):
-            return web.json_response({"error": "Your plan is managed by hand, so there's nothing to buy."}, status=409)
+        if user["plan"] != "free":                # Pro given by hand (setplan.py) or any other plan: nothing to buy, and paying
+            return web.json_response({"error": "Your plan is managed by hand, so there's nothing to buy."}, status=409)   # would only be undone when they cancel
         base = home(request)
         form = [
             ("mode", "subscription"),
