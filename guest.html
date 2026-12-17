@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gizmo · Guest</title>
+<style>
+  :root {
+    --bg:#0e0e0f; --surface:#161618; --border:#2a2a2e; --border-hi:#3d3d44;
+    --text:#e8e6e1; --text-dim:#6b6870; --text-mid:#a09da8;
+    --accent:#c9a96e; --gizmo:#7c9e8f; --gizmo-lo:#7c9e8f18; --gizmo-44:#7c9e8f44;
+    --error:#c97a6e; --ok:#7c9e8f; --radius:10px;
+    --mono:'DM Mono',ui-monospace,monospace; --serif:'Instrument Serif',Georgia,serif;
+  }
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--mono);font-size:14px;line-height:1.6}
+  button,input,textarea{font-family:var(--mono);font-size:13px;color:var(--text)}
+  [hidden]{display:none!important}
+  .center{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px}
+  .card{width:100%;max-width:380px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:24px;display:flex;flex-direction:column;gap:14px}
+  .logo{font-family:var(--serif);font-size:26px;color:var(--accent)}
+  .sub{color:var(--text-mid);font-size:12px}
+  label{font-size:11px;color:var(--text-dim);display:block;margin-bottom:3px}
+  input[type=email],input[type=password],textarea{width:100%;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;outline:none}
+  input:focus,textarea:focus{border-color:var(--border-hi)}
+  .btn{background:var(--accent);color:#14110b;border:none;border-radius:8px;padding:8px 14px;cursor:pointer;font-weight:500}
+  .btn:disabled{opacity:.5;cursor:default}
+  .link{background:none;border:none;color:var(--text-mid);text-decoration:underline;cursor:pointer;font-size:12px;text-align:left}
+  .check{display:flex;gap:8px;font-size:12px;color:var(--text-mid);align-items:flex-start}
+  .check input{margin-top:3px}
+  #msg{font-size:12px;min-height:16px}
+  #msg.error{color:var(--error)} #msg.ok{color:var(--ok)}
+  #app{display:grid;grid-template-rows:48px 1fr auto;height:100vh}
+  #top{display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--border)}
+  #top .grow{flex:1;color:var(--text-mid);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pill{background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-mid);font-size:11px;padding:3px 9px;cursor:pointer}
+  #log{overflow-y:auto;padding:20px 16px;display:flex;flex-direction:column;gap:12px}
+  .m{max-width:760px;width:100%;margin:0 auto;white-space:pre-wrap;overflow-wrap:anywhere}
+  .m .who{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-dim);margin-bottom:2px}
+  .m.g .body{background:var(--gizmo-lo);border:1px solid var(--gizmo-44);border-radius:var(--radius);padding:9px 12px}
+  .m.u .body{padding:2px 0;color:var(--text-mid)}
+  .m.err .body{color:var(--error)}
+  .note{max-width:760px;margin:0 auto;color:var(--text-dim);font-size:12px;text-align:center}
+  #bar{border-top:1px solid var(--border);padding:12px 16px}
+  #bar .in{max-width:760px;margin:0 auto;display:flex;gap:8px;align-items:flex-end}
+  #bar textarea{resize:none;max-height:140px}
+  .owners{display:flex;flex-direction:column;gap:8px}
+  .owners button{text-align:left;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;cursor:pointer}
+  .owners button:hover{border-color:var(--accent)}
+</style>
+</head>
+<body>
+
+<div class="center" id="auth">
+  <div class="card">
+    <div><div class="logo">Gizmo</div><div class="sub" id="auth-sub">Sign in to continue.</div></div>
+    <div><label for="em">Email</label><input type="email" id="em" autocomplete="email"></div>
+    <div><label for="pw">Password</label><input type="password" id="pw" autocomplete="current-password"></div>
+    <label class="check" id="terms-row" hidden><input type="checkbox" id="terms">
+      <span>I'm 18 or older and accept the <a href="/terms" target="_blank" style="color:var(--accent)">terms</a> and <a href="/privacy" target="_blank" style="color:var(--accent)">privacy policy</a>.</span></label>
+    <button class="btn" id="go">Sign in</button>
+    <div id="msg"></div>
+    <button class="link" id="swap">New here? Create an account</button>
+  </div>
+</div>
+
+<div class="center" id="pick" hidden>
+  <div class="card">
+    <div><div class="logo">Gizmo</div><div class="sub">Who would you like to ask about?</div></div>
+    <div class="owners" id="owners"></div>
+    <div id="pick-msg" class="sub"></div>
+    <button class="link" id="pick-out">Sign out</button>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <div id="top"><span class="logo" style="font-size:20px">Gizmo</span><span class="grow" id="who"></span>
+    <span class="sub" id="left"></span><button class="pill" id="out">sign out</button></div>
+  <div id="log"></div>
+  <div id="bar"><div class="in">
+    <textarea id="q" rows="1" maxlength="1500" placeholder="Ask about them or their system…"></textarea>
+    <button class="btn" id="send">send</button></div></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const INVITE = new URLSearchParams(location.search).get('invite');
+let mode = 'signin', ws = null, grant = null, ownerName = '', busy = false, cur = null;
+
+async function api(path, body) {
+  try {
+    const r = await fetch(path, { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    let data = {}; try { data = await r.json(); } catch (e) {}
+    return { ok: r.ok, status: r.status, data };
+  } catch (e) { return { ok: false, status: 0, data: { error: 'Could not reach the server.' } }; }
+}
+function say(t, kind) { const m = $('msg'); m.textContent = t || ''; m.className = kind || ''; }
+
+function setMode(m) {
+  mode = m;
+  $('go').textContent = m === 'signin' ? 'Sign in' : 'Create account';
+  $('swap').textContent = m === 'signin' ? 'New here? Create an account' : 'Already have an account? Sign in';
+  $('terms-row').hidden = m === 'signin';
+  $('pw').autocomplete = m === 'signin' ? 'current-password' : 'new-password';
+  $('auth-sub').textContent = INVITE
+    ? (m === 'signin' ? 'You were invited. Sign in with the email the invite was sent to.' : 'You were invited. Create an account with the email the invite was sent to.')
+    : (m === 'signin' ? 'Sign in to continue.' : 'Create a guest account.');
+  say('');
+}
+$('swap').onclick = () => setMode(mode === 'signin' ? 'signup' : 'signin');
+$('go').onclick = submitAuth;
+$('pw').onkeydown = (e) => { if (e.key === 'Enter') submitAuth(); };
+
+async function submitAuth() {
+  const email = $('em').value.trim(), password = $('pw').value;
+  if (!email || !password) return say('Enter your email and password.', 'error');
+  if (mode === 'signup' && !$('terms').checked) return say('Confirm you accept the terms to continue.', 'error');
+  $('go').disabled = true;
+  const r = mode === 'signin'
+    ? await api('/auth/login', { email, password })
+    : await api('/auth/register', { email, password, accepted_terms: true, confirmed_adult: true });
+  $('go').disabled = false;
+  if (!r.ok) return say(r.data.error || 'Something went wrong.', 'error');
+  $('pw').value = '';
+  afterSignIn();
+}
+
+async function afterSignIn() {
+  $('auth').hidden = true;
+  if (INVITE) {
+    const r = await api('/api/guest/redeem', { token: INVITE });
+    if (!r.ok) {
+      $('pick').hidden = false;
+      $('pick-msg').textContent = r.data.error || 'That invite could not be used.';
+      $('pick-msg').style.color = 'var(--error)';
+    } else {
+      history.replaceState(null, '', '/guest');   // the token is spent; keep it out of the address bar
+    }
+  }
+  const o = await api('/api/guest/owners');
+  if (o.status === 401) { $('auth').hidden = false; return; }
+  const owners = o.data.owners || [];
+  if (owners.length === 1 && !$('pick-msg').textContent) return openChat(owners[0]);
+  $('pick').hidden = false;
+  const box = $('owners'); box.textContent = '';
+  if (!owners.length) { if (!$('pick-msg').textContent) $('pick-msg').textContent = 'You don\'t have access to anyone yet. Open the link from your invite email.'; }
+  owners.forEach(x => { const b = document.createElement('button'); b.textContent = x.name; b.onclick = () => openChat(x); box.append(b); });
+}
+
+$('out').onclick = $('pick-out').onclick = async () => {
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  await api('/auth/logout', {}); location.href = '/guest';
+};
+
+function add(kind, text) {
+  const d = document.createElement('div'); d.className = 'm ' + kind;
+  const w = document.createElement('div'); w.className = 'who'; w.textContent = kind === 'u' ? 'you' : kind === 'g' ? 'gizmo' : '';
+  const b = document.createElement('div'); b.className = 'body'; b.textContent = text;
+  d.append(w, b); $('log').append(d); $('log').scrollTop = 1e9; return b;
+}
+
+function openChat(o) {
+  grant = o.grant; ownerName = o.name;
+  $('pick').hidden = true; $('app').hidden = false;
+  $('who').textContent = 'asking about ' + ownerName;
+  const n = document.createElement('div'); n.className = 'note';
+  n.textContent = 'Gizmo answers from what he has noted about ' + ownerName + '. He keeps a record of what you ask, and tells ' + ownerName + ' about anything he couldn\'t answer.';
+  $('log').append(n);
+  connect();
+}
+
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/guest/ws?grant=' + encodeURIComponent(grant));
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'thinking') { cur = add('g', '…'); cur.dataset.empty = '1'; }
+    else if (m.type === 'chunk') { if (!cur) cur = add('g', ''); if (cur.dataset.empty) { cur.textContent = ''; delete cur.dataset.empty; } cur.textContent += m.content; $('log').scrollTop = 1e9; }
+    else if (m.type === 'part') { cur = null; }
+    else if (m.type === 'done') { busy = false; cur = null; $('send').disabled = false;
+      if (m.usage) $('left').textContent = m.usage.used + '/' + m.usage.limit; }
+    else if (m.type === 'error') { if (cur && cur.dataset.empty) cur.parentElement.remove(); cur = null; busy = false; $('send').disabled = false; add('err', m.message || 'Something went wrong.'); }
+  };
+  ws.onclose = (e) => {
+    if (busy) { if (cur && cur.dataset.empty) cur.parentElement.remove(); cur = null; busy = false; $('send').disabled = false;
+      add('err', 'The connection dropped before Gizmo answered. Try again.'); }
+    if (e.code === 4403) return add('err', 'Your access has ended.');
+    setTimeout(() => ws && connect(), 2000);
+  };
+}
+
+function send() {
+  const t = $('q').value.trim();
+  if (!t || busy || !ws || ws.readyState !== 1) return;
+  busy = true; $('send').disabled = true; $('q').value = ''; $('q').style.height = 'auto';
+  add('u', t);
+  ws.send(JSON.stringify({ type: 'message', content: t }));
+}
+$('send').onclick = send;
+$('q').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+$('q').oninput = () => { $('q').style.height = 'auto'; $('q').style.height = Math.min($('q').scrollHeight, 140) + 'px'; };
+setInterval(() => { if (ws && ws.readyState === 1) ws.send('{"type":"ping"}'); }, 25000);
+
+setMode(INVITE ? 'signup' : 'signin');
+(async () => { const me = await api('/auth/me'); if (me.ok) afterSignIn(); })();
+</script>
+</body>
+</html>

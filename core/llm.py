@@ -1,126 +1,104 @@
 """
 core/llm.py
-Main LLM client — OpenRouter with DeepSeek V4 Flash.
+Make any LLM call with any system prompt.
 
-Migrated from HuggingFace inference router to OpenRouter.
-Model is configurable via OPENROUTER_MODEL_ID env var.
-Default: deepseek/deepseek-v4-flash
+    from core.llm import call, call_json, LLMError
 
-Retry logic:
-  - generate() retries up to MAX_RETRIES times on empty response
-  - Each retry waits RETRY_DELAY seconds
-  - Timeout per attempt: TIMEOUT_SECONDS
-  - On exhausted retries, returns empty string — caller handles gracefully
+    text = await call("Summarize this.", system="You are terse.")
+    text = await call(messages=[{"role": "user", "content": "hi"}], system="You are a pirate.",
+                      model="anthropic/claude-3.5-sonnet", temperature=0.2, max_tokens=300)
+    data = await call_json("List three colors as {\"colors\": [...]}", system="Reply with JSON only.")
+    r = await call("hi", full=True)      # -> Result(text, tokens, model)
+
+Environment (all optional per-call overrides exist):
+    OPENROUTER_API_KEY or LLM_API_KEY
+    LLM_BASE_URL   default https://openrouter.ai/api/v1
+    CHAT_MODEL     default deepseek/deepseek-chat
 """
 
+from __future__ import annotations
+
 import asyncio
+import json
 import os
-from typing import AsyncGenerator, Optional
-from openai import AsyncOpenAI
-from dotenv import load_dotenv
+import re
+from dataclasses import dataclass
+from typing import Optional, Union
 
-load_dotenv()
-
-OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
-OPENROUTER_URL     = "https://openrouter.ai/api/v1"
-OPENROUTER_MODEL   = os.getenv("OPENROUTER_MODEL_ID", "deepseek/deepseek-v4-flash")
-
-MAX_RETRIES     = 3
-RETRY_DELAY     = 2.0   # slightly longer — OpenRouter occasionally needs it
-TIMEOUT_SECONDS = 60    # increased from 45 — V4 Flash can be slower on long prompts
+import aiohttp
 
 
-class LLMClient:
-    def __init__(self, model_id: str = OPENROUTER_MODEL):
-        self.model_id = model_id
-        self.client = AsyncOpenAI(
-            base_url=OPENROUTER_URL,
-            api_key=OPENROUTER_API_KEY,
-            timeout=TIMEOUT_SECONDS,
-        )
+class LLMError(Exception):
+    pass
 
-    async def stream(
-        self,
-        messages: list[dict],
-        system_prompt: Optional[str] = None,
-        max_new_tokens: int = 512,
-        temperature: float = 0.7,
-    ) -> AsyncGenerator[str, None]:
-        """
-        Stream tokens. Single attempt — caller handles retries if needed.
-        Prepends system prompt if provided.
-        """
-        full_messages = []
-        if system_prompt:
-            full_messages.append({"role": "system", "content": system_prompt})
-        full_messages.extend(messages)
 
-        stream = await self.client.chat.completions.create(
-            model=self.model_id,
-            messages=full_messages,
-            max_tokens=max_new_tokens,
-            temperature=temperature,
-            stream=True,
-        )
+@dataclass
+class Result:
+    text: str
+    tokens: int
+    model: str
 
-        async for chunk in stream:
-            if not chunk.choices:
-                continue
-            token = chunk.choices[0].delta.content
-            if token:
-                yield token
+    def __str__(self) -> str:
+        return self.text
 
-    async def _attempt_generate(
-        self,
-        messages: list[dict],
-        system_prompt: Optional[str],
-        max_new_tokens: int,
-        temperature: float,
-    ) -> str:
-        """Single generate attempt with timeout."""
-        result = ""
+
+async def call(prompt: str = "", *, system: str = "", messages: Optional[list] = None,
+               model: Optional[str] = None, max_tokens: int = 800, temperature: float = 0.8,
+               base_url: Optional[str] = None, api_key: Optional[str] = None,
+               timeout: float = 90, full: bool = False, **extra) -> Union[str, Result]:
+    """
+    prompt    a single user message (ignored if `messages` is given)
+    system    any system prompt
+    messages  full chat history [{"role": "user"|"assistant", "content": str}, ...]
+    extra     passed straight into the request body (top_p, stop, response_format, ...)
+    """
+    key = api_key or os.getenv("OPENROUTER_API_KEY") or os.getenv("LLM_API_KEY")
+    if not key:
+        raise LLMError("No LLM API key configured (set OPENROUTER_API_KEY).")
+    base = (base_url or os.getenv("LLM_BASE_URL", "https://openrouter.ai/api/v1")).rstrip("/")
+    msgs = list(messages) if messages else [{"role": "user", "content": prompt}]
+    if not msgs or not any((m.get("content") or "").strip() for m in msgs):
+        raise LLMError("Nothing to send.")
+    use_model = model or os.getenv("CHAT_MODEL", "deepseek/deepseek-chat")
+    payload = {
+        "model": use_model,
+        "messages": ([{"role": "system", "content": system}] if system else []) + msgs,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+        **extra,
+    }
+    for attempt in (0, 1):
+        async with aiohttp.ClientSession() as s:
+            async with s.post(f"{base}/chat/completions", json=payload,
+                              headers={"Authorization": f"Bearer {key}"},
+                              timeout=aiohttp.ClientTimeout(total=timeout)) as r:
+                if r.status in (429, 500, 502, 503, 504) and attempt == 0:
+                    await asyncio.sleep(1.5)
+                    continue
+                data = await r.json(content_type=None)
+                if r.status >= 300:
+                    raise LLMError(f"LLM HTTP {r.status}: {str(data)[:300]}")
+                text = (data["choices"][0]["message"].get("content") or "").strip()
+                tokens = (data.get("usage") or {}).get("total_tokens") or \
+                    (len(system) + sum(len(m.get("content", "")) for m in msgs) + len(text)) // 4
+                return Result(text, int(tokens), use_model) if full else text
+    raise LLMError("LLM request failed")
+
+
+async def call_json(prompt: str = "", *, retries: int = 1, **kw):
+    """Like call(), but parses a JSON reply (tolerates code fences). Retries once on a bad parse."""
+    kw.pop("full", None)
+    last = ""
+    for _ in range(retries + 1):
+        last = await call(prompt, **kw)
+        s = re.sub(r"^```(?:json)?\s*|\s*```$", "", last.strip())
         try:
-            async with asyncio.timeout(TIMEOUT_SECONDS):
-                async for token in self.stream(
-                    messages, system_prompt, max_new_tokens, temperature
-                ):
-                    result += token
-        except asyncio.TimeoutError:
-            print(f"[LLM] Attempt timed out after {TIMEOUT_SECONDS}s")
-        except Exception as e:
-            print(f"[LLM] Attempt failed: {e}")
-        return result
-
-    async def generate(
-        self,
-        messages: list[dict],
-        system_prompt: Optional[str] = None,
-        max_new_tokens: int = 512,
-        temperature: float = 0.7,
-    ) -> str:
-        """
-        Non-streaming generation with retry on empty response.
-        Retries up to MAX_RETRIES times before giving up.
-        Returns empty string if all attempts fail — caller handles gracefully.
-        """
-        for attempt in range(1, MAX_RETRIES + 1):
-            result = await self._attempt_generate(
-                messages, system_prompt, max_new_tokens, temperature
-            )
-
-            if result.strip():
-                if attempt > 1:
-                    print(f"[LLM] Succeeded on attempt {attempt}")
-                return result
-
-            if attempt < MAX_RETRIES:
-                print(f"[LLM] Empty response on attempt {attempt}/{MAX_RETRIES} — retrying in {RETRY_DELAY}s")
-                await asyncio.sleep(RETRY_DELAY)
-            else:
-                print(f"[LLM] All {MAX_RETRIES} attempts returned empty — giving up")
-
-        return ""
-
-
-# Singleton
-llm = LLMClient()
+            return json.loads(s)
+        except Exception:
+            m = re.search(r"[\[{].*[\]}]", s, re.S)
+            if m:
+                try:
+                    return json.loads(m.group())
+                except Exception:
+                    pass
+    raise LLMError("Model did not return valid JSON: " + last[:200])
